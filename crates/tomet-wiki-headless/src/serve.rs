@@ -206,6 +206,7 @@ impl DevVaultState {
 pub struct WikiDevHandler {
     src_dir: PathBuf,
     out_dir: PathBuf,
+    config_paths: Vec<PathBuf>,
     config: RwLock<WikiConfig>,
     renderer_factory: Arc<dyn RendererFactory>,
     excludes: RwLock<Vec<String>>,
@@ -220,11 +221,13 @@ impl WikiDevHandler {
         config: WikiConfig,
         renderer_factory: Arc<dyn RendererFactory>,
     ) -> Self {
+        let config_paths = config_paths_for_dir(&src_dir);
         let excludes = exclude_prefixes(&config);
         let production = config.production;
         Self {
             src_dir,
             out_dir,
+            config_paths,
             config: RwLock::new(config),
             renderer_factory,
             excludes: RwLock::new(excludes),
@@ -311,6 +314,10 @@ impl DevServerHandler for WikiDevHandler {
             }
 
             for path in &event.paths {
+                if is_config_path(path, &self.config_paths) {
+                    needs_full = true;
+                    continue;
+                }
                 if path.starts_with(&self.out_dir) {
                     continue;
                 }
@@ -396,6 +403,10 @@ impl DevServerHandler for WikiDevHandler {
             async move { handle_http_request(&uri, &state, &src_dir, &fallback_config) }
         })
     }
+
+    fn extra_watch_paths(&self) -> Vec<PathBuf> {
+        extra_watch_paths_for_dir(&self.src_dir, &self.config_paths)
+    }
 }
 
 pub fn handle_http_request(
@@ -432,6 +443,28 @@ pub fn handle_http_request(
     } else {
         path.as_str()
     };
+
+    // 0. Raw source document access for inline editor / local dev CMS
+    let raw_rel = unbased_path
+        .strip_prefix("/_tmt/raw/")
+        .or_else(|| path.strip_prefix("/_tmt/raw/"));
+    if let Some(rel) = raw_rel {
+        let clean_rel = rel.trim_start_matches('/');
+        if !clean_rel.is_empty()
+            && let Ok(target) = resolve_within(src_dir, clean_rel)
+            && target.is_file()
+            && let Ok(raw_content) = fs::read_to_string(&target)
+        {
+            return (
+                StatusCode::OK,
+                [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+                raw_content,
+            )
+                .into_response();
+        } else {
+            return (StatusCode::NOT_FOUND, "Document source not found").into_response();
+        }
+    }
 
     // 1. Static assets (theme static assets)
     let rel_asset = unbased_path.trim_start_matches('/');
@@ -629,4 +662,160 @@ pub async fn run_dev_server(
     let prefix = Some(config.build.clean_url_prefix().to_string());
     let handler = WikiDevHandler::new(src_dir.clone(), out_dir.clone(), config, renderer_factory);
     tomet_shelf_serve::run_dev_server(src_dir, None, host, port, prefix, handler).await
+}
+
+fn normalize_watch_path(path: &Path) -> PathBuf {
+    if let Ok(canon) = path.canonicalize() {
+        return canon;
+    }
+    if let Some(parent) = path.parent()
+        && let Some(name) = path.file_name()
+        && let Ok(canon_parent) = parent.canonicalize()
+    {
+        return canon_parent.join(name);
+    }
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn config_paths_for_dir(src_dir: &Path) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(Some(resolved)) = WikiConfig::resolve_path_for_dir(src_dir) {
+        candidates.push(resolved);
+    }
+    if let Ok(preferred) = WikiConfig::preferred_path_for_dir(src_dir) {
+        candidates.push(preferred);
+    }
+    candidates.push(src_dir.join("wiki.toml"));
+
+    let mut normalized = Vec::new();
+    for candidate in candidates {
+        let norm = normalize_watch_path(&candidate);
+        if !normalized.contains(&norm) {
+            normalized.push(norm);
+        }
+    }
+    normalized
+}
+
+fn extra_watch_paths_for_dir(src_dir: &Path, config_paths: &[PathBuf]) -> Vec<PathBuf> {
+    let norm_src = normalize_watch_path(src_dir);
+    let mut parents = Vec::new();
+    for cfg_path in config_paths {
+        if let Some(parent) = cfg_path.parent() {
+            let norm_parent = normalize_watch_path(parent);
+            if !norm_parent.starts_with(&norm_src)
+                && norm_parent.exists()
+                && !parents.contains(&norm_parent)
+            {
+                parents.push(norm_parent);
+            }
+        }
+    }
+    parents
+}
+
+fn is_config_path(path: &Path, config_paths: &[PathBuf]) -> bool {
+    let norm = normalize_watch_path(path);
+    config_paths.iter().any(|cfg| cfg == &norm)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::renderer::MinimalWikiRendererFactory;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tomet-wiki-serve-unit-{name}-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn dot_config_inside_src_dir_is_recognized_and_triggers_full_reload() {
+        let src = temp_dir("dot-config-inside-src");
+        let out = temp_dir("dot-config-inside-out");
+        let dot_config = src.join(".config");
+        fs::create_dir_all(&dot_config).unwrap();
+        let cfg_path = dot_config.join("wiki.toml");
+        fs::write(&cfg_path, "[wiki]\ntitle = \"Initial\"\n").unwrap();
+        fs::write(src.join("note.tmt"), "#[ Note ]\n\nBody.\n").unwrap();
+
+        let config_paths = config_paths_for_dir(&src);
+        assert!(is_config_path(&cfg_path, &config_paths));
+        assert!(extra_watch_paths_for_dir(&src, &config_paths).is_empty());
+
+        let config = WikiConfig::load_from_dir(&src).unwrap();
+        let handler = WikiDevHandler::new(
+            src.clone(),
+            out.clone(),
+            config,
+            Arc::new(MinimalWikiRendererFactory),
+        );
+        handler.on_init().unwrap();
+        assert!(handler.extra_watch_paths().is_empty());
+
+        fs::write(&cfg_path, "[wiki]\ntitle = \"Updated\"\n").unwrap();
+        let event = Event {
+            kind: notify::EventKind::Modify(notify::event::ModifyKind::Any),
+            paths: vec![cfg_path],
+            attrs: Default::default(),
+        };
+        let signals = handler.on_events(&[event]);
+        assert_eq!(signals, vec![ReloadSignal::Full]);
+        assert_eq!(handler.config.read().unwrap().wiki.title, "Updated");
+
+        let _ = fs::remove_dir_all(&src);
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn repo_dot_config_outside_src_dir_is_watched_and_triggers_full_reload() {
+        let repo_root = temp_dir("dot-config-repo-root");
+        let out = temp_dir("dot-config-repo-out");
+        let tmtroot = repo_root.join("tmtroot");
+        let dot_config = repo_root.join(".config");
+        fs::create_dir_all(&tmtroot).unwrap();
+        fs::create_dir_all(&dot_config).unwrap();
+        fs::write(repo_root.join("tomet.toml"), "[vault]\n").unwrap();
+        let cfg_path = dot_config.join("wiki.toml");
+        fs::write(&cfg_path, "[wiki]\ntitle = \"Repo Initial\"\n").unwrap();
+        fs::write(tmtroot.join("note.tmt"), "#[ Note ]\n\nBody.\n").unwrap();
+
+        let config_paths = config_paths_for_dir(&tmtroot);
+        assert!(is_config_path(&cfg_path, &config_paths));
+        assert_eq!(
+            extra_watch_paths_for_dir(&tmtroot, &config_paths),
+            vec![normalize_watch_path(&dot_config)]
+        );
+
+        let config = WikiConfig::load_from_dir(&tmtroot).unwrap();
+        let handler = WikiDevHandler::new(
+            tmtroot.clone(),
+            out.clone(),
+            config,
+            Arc::new(MinimalWikiRendererFactory),
+        );
+        handler.on_init().unwrap();
+        assert_eq!(
+            handler.extra_watch_paths(),
+            vec![normalize_watch_path(&dot_config)]
+        );
+
+        fs::write(&cfg_path, "[wiki]\ntitle = \"Repo Updated\"\n").unwrap();
+        let event = Event {
+            kind: notify::EventKind::Modify(notify::event::ModifyKind::Any),
+            paths: vec![cfg_path],
+            attrs: Default::default(),
+        };
+        let signals = handler.on_events(&[event]);
+        assert_eq!(signals, vec![ReloadSignal::Full]);
+        assert_eq!(handler.config.read().unwrap().wiki.title, "Repo Updated");
+
+        let _ = fs::remove_dir_all(&repo_root);
+        let _ = fs::remove_dir_all(&out);
+    }
 }

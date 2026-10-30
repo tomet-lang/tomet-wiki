@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use repo_dirs::{ConfigLocator, RepoDirs};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -269,9 +270,39 @@ impl WikiConfig {
         toml::from_str(content).context("Failed to parse TOML configuration")
     }
 
+    pub fn locator_for_dir(dir: &Path) -> Result<ConfigLocator> {
+        let abs_dir = std::path::absolute(dir)
+            .with_context(|| format!("Failed to resolve path {}", dir.display()))?;
+        let locator = match RepoDirs::discover(&abs_dir).with_context(|| {
+            format!(
+                "Failed to discover repository root for {}",
+                abs_dir.display()
+            )
+        })? {
+            Some(repo) => repo
+                .locate()
+                .in_config("wiki.toml")
+                .candidate(abs_dir.join("wiki.toml")),
+            None => RepoDirs::from_root(&abs_dir)
+                .locate()
+                .in_config("wiki.toml")
+                .in_root("wiki.toml"),
+        };
+        Ok(locator)
+    }
+
+    pub fn resolve_path_for_dir(dir: &Path) -> Result<Option<PathBuf>> {
+        Ok(Self::locator_for_dir(dir)?.resolve()?)
+    }
+
+    pub fn preferred_path_for_dir(dir: &Path) -> Result<PathBuf> {
+        Self::locator_for_dir(dir)?
+            .preferred()
+            .context("No preferred configuration path available")
+    }
+
     pub fn load_from_dir(dir: &Path) -> Result<Self> {
-        let config_path = dir.join("wiki.toml");
-        if config_path.exists() {
+        if let Some(config_path) = Self::resolve_path_for_dir(dir)? {
             let content = std::fs::read_to_string(&config_path)
                 .with_context(|| format!("Failed to read {}", config_path.display()))?;
             let mut config = Self::load_from_str(&content)
@@ -468,10 +499,87 @@ search = "Search articles"
         let empty_cfg = WikiConfig::load_from_dir(&temp).unwrap();
         assert_eq!(empty_cfg.wiki.title, "Tomet Wiki");
 
-        // Present wiki.toml
-        std::fs::write(temp.join("wiki.toml"), "[wiki]\ntitle = \"Custom Wiki\"\n").unwrap();
+        // Present wiki.toml (legacy fallback)
+        let legacy_path = temp.join("wiki.toml");
+        std::fs::write(&legacy_path, "[wiki]\ntitle = \"Custom Wiki\"\n").unwrap();
         let loaded_cfg = WikiConfig::load_from_dir(&temp).unwrap();
         assert_eq!(loaded_cfg.wiki.title, "Custom Wiki");
+        assert_eq!(loaded_cfg.build.config_path.as_ref(), Some(&legacy_path));
+
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn resolves_dot_config_from_repo_root_for_subdir() {
+        let temp = std::env::temp_dir().join(format!("wiki-repo-config-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        let config_dir = temp.join(".config");
+        let tmtroot = temp.join("tmtroot");
+        std::fs::create_dir_all(&config_dir).unwrap();
+        std::fs::create_dir_all(&tmtroot).unwrap();
+
+        let repo_config = config_dir.join("wiki.toml");
+        std::fs::write(&repo_config, "[wiki]\ntitle = \"Repo Config Wiki\"\n").unwrap();
+
+        assert_eq!(
+            WikiConfig::resolve_path_for_dir(&tmtroot).unwrap(),
+            Some(repo_config.clone())
+        );
+        let loaded = WikiConfig::load_from_dir(&tmtroot).unwrap();
+        assert_eq!(loaded.wiki.title, "Repo Config Wiki");
+        assert_eq!(loaded.build.config_path.as_ref(), Some(&repo_config));
+
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn errors_when_both_dot_config_and_legacy_wiki_toml_exist() {
+        let temp =
+            std::env::temp_dir().join(format!("wiki-ambiguous-config-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        let config_dir = temp.join(".config");
+        let tmtroot = temp.join("tmtroot");
+        std::fs::create_dir_all(&config_dir).unwrap();
+        std::fs::create_dir_all(&tmtroot).unwrap();
+
+        let repo_config = config_dir.join("wiki.toml");
+        let legacy_config = tmtroot.join("wiki.toml");
+        std::fs::write(&repo_config, "[wiki]\ntitle = \"Repo\"\n").unwrap();
+        std::fs::write(&legacy_config, "[wiki]\ntitle = \"Legacy\"\n").unwrap();
+
+        let err = WikiConfig::load_from_dir(&tmtroot).unwrap_err();
+        let resolve_err = err
+            .downcast_ref::<repo_dirs::ResolveError>()
+            .expect("expected ResolveError");
+        assert!(matches!(resolve_err, repo_dirs::ResolveError::Ambiguous(_)));
+
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn preferred_path_for_dir_targets_dot_config() {
+        let temp =
+            std::env::temp_dir().join(format!("wiki-preferred-config-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        let standalone = temp.join("standalone");
+        std::fs::create_dir_all(&standalone).unwrap();
+
+        // Without repo markers, preferred path is <dir>/.config/wiki.toml
+        assert_eq!(
+            WikiConfig::preferred_path_for_dir(&standalone).unwrap(),
+            standalone.join(".config").join("wiki.toml")
+        );
+
+        // With repo marker (.git) at repo_root, preferred path for subdir is <repo_root>/.config/wiki.toml
+        let repo_root = temp.join("repo");
+        let tmtroot = repo_root.join("tmtroot");
+        std::fs::create_dir_all(repo_root.join(".git")).unwrap();
+        std::fs::create_dir_all(&tmtroot).unwrap();
+
+        assert_eq!(
+            WikiConfig::preferred_path_for_dir(&tmtroot).unwrap(),
+            repo_root.join(".config").join("wiki.toml")
+        );
 
         let _ = std::fs::remove_dir_all(&temp);
     }

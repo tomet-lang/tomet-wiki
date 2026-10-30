@@ -20,16 +20,19 @@ tomet-wiki-wasm     = { path = "crates/tomet-wiki-wasm" }
 tomet-cms-js = { git = "https://github.com/tomet-lang/tomet-cms.git" }
 
 #= Tomet Shelf
-tomet-shelf-config   = { git = "https://github.com/tomet-lang/tomet-shelf.git" }
-tomet-shelf-document = { git = "https://github.com/tomet-lang/tomet-shelf.git" }
-tomet-shelf-icons    = { git = "https://github.com/tomet-lang/tomet-shelf.git" }
-tomet-shelf-render   = { git = "https://github.com/tomet-lang/tomet-shelf.git" }
-tomet-shelf-route    = { git = "https://github.com/tomet-lang/tomet-shelf.git" }
-tomet-shelf-search   = { git = "https://github.com/tomet-lang/tomet-shelf.git" }
-tomet-shelf-serve    = { git = "https://github.com/tomet-lang/tomet-shelf.git" }
+tomet-shelf-config      = { git = "https://github.com/tomet-lang/tomet-shelf.git" }
+tomet-shelf-document    = { git = "https://github.com/tomet-lang/tomet-shelf.git" }
+tomet-shelf-icons       = { git = "https://github.com/tomet-lang/tomet-shelf.git" }
+tomet-shelf-incremental = { git = "https://github.com/tomet-lang/tomet-shelf.git" }
+tomet-shelf-render      = { git = "https://github.com/tomet-lang/tomet-shelf.git" }
+tomet-shelf-route       = { git = "https://github.com/tomet-lang/tomet-shelf.git" }
+tomet-shelf-search      = { git = "https://github.com/tomet-lang/tomet-shelf.git" }
+tomet-shelf-serve       = { git = "https://github.com/tomet-lang/tomet-shelf.git" }
 
 #= Tomet
+repo-dirs = { git = "https://github.com/tomet-lang/repo-dirs.git" }
 tomet = { git = "https://github.com/tomet-lang/tomet.git", features = [
+  "deps",
   "html",
   "links",
   "parser",

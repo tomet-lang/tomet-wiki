@@ -6,14 +6,16 @@ rust-version.workspace = true
 license.workspace      = true
 
 [dependencies]
+repo-dirs = { workspace = true }
 tomet.workspace                = true
 tomet-shelf-config.workspace   = true
 tomet-shelf-document.workspace = true
-tomet-shelf-icons.workspace    = true
-tomet-shelf-render.workspace   = true
-tomet-shelf-route.workspace    = true
-tomet-shelf-search.workspace   = true
-tomet-shelf-serve.workspace    = true
+tomet-shelf-icons.workspace       = true
+tomet-shelf-incremental.workspace = true
+tomet-shelf-render.workspace      = true
+tomet-shelf-route.workspace       = true
+tomet-shelf-search.workspace      = true
+tomet-shelf-serve.workspace       = true
 
 anyhow.workspace             = true
 notify.workspace             = true

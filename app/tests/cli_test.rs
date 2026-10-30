@@ -30,7 +30,7 @@ fn test_cli_init_and_build() {
 
     assert!(init_status.success());
 
-    let wiki_toml = dir.join("wiki.toml");
+    let wiki_toml = dir.join(".config/wiki.toml");
     assert!(wiki_toml.exists());
     let toml_content = fs::read_to_string(&wiki_toml).unwrap();
     assert!(toml_content.contains("Test Workspace Wiki"));

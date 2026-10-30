@@ -66,10 +66,13 @@ async fn main() -> Result<()> {
             owner,
             repo,
         } => {
+            if let Some(existing) = WikiConfig::resolve_path_for_dir(&dir)? {
+                anyhow::bail!("Configuration already exists: {}", existing.display());
+            }
             fs::create_dir_all(&dir)?;
-            let target_file = dir.join("wiki.toml");
-            if target_file.exists() {
-                anyhow::bail!("Configuration already exists: {}", target_file.display());
+            let target_file = WikiConfig::preferred_path_for_dir(&dir)?;
+            if let Some(parent) = target_file.parent() {
+                fs::create_dir_all(parent)?;
             }
 
             let wiki_title = title.unwrap_or_else(|| {
