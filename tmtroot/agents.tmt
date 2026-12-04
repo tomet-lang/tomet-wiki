@@ -36,7 +36,7 @@ Always state what you intend to do before doing it. Never execute non-trivial ac
 All Markdown files (`README.md`, `AGENTS.md`) are generated build artifacts, not source files. `CLAUDE.md` is the one exception: it holds only the line `@AGENTS.md`.
 - Never edit a generated `.md` file directly.
 - Always edit the corresponding `.tmt` file under @dir(tmtroot/).
-- Run `just docs` (or `tomet export .`) to regenerate the Markdown artifacts, and verify with `just docs-check`.
+- Run `just docs` (or `tomet-convert .`) to regenerate the Markdown artifacts, and verify with `just docs-check`.
 - Direct edits to generated `.md` files will be overwritten and will fail lint checks.
 
 ==[ What this is ]

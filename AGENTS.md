@@ -1,4 +1,4 @@
-<!-- Generated from tmtroot/agents.tmt. Edit that, then `tomet export .`. -->
+<!-- Generated from tmtroot/agents.tmt. Edit that, then `tomet-convert .`. -->
 
 # Tomet Wiki
 
@@ -33,7 +33,7 @@ All Markdown files (`README.md`, `AGENTS.md`) are generated build artifacts, not
 
 - Never edit a generated `.md` file directly.
 - Always edit the corresponding `.tmt` file under `tmtroot/`.
-- Run `just docs` (or `tomet export .`) to regenerate the Markdown artifacts, and verify with `just docs-check`.
+- Run `just docs` (or `tomet-convert .`) to regenerate the Markdown artifacts, and verify with `just docs-check`.
 - Direct edits to generated `.md` files will be overwritten and will fail lint checks.
 
 ## What this is
